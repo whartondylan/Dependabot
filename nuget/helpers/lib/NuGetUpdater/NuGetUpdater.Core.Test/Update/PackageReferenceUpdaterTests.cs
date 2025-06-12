@@ -331,5 +331,24 @@ public class PackageReferenceUpdaterTests
                 }
             )
         ];
+
+        // dependency was not updated
+        yield return
+        [
+            // topLevelDependencies
+            ImmutableArray.Create(
+                new Dependency("Parent.Package", "1.0.0", DependencyType.PackageReference)
+            ),
+            // requestedUpdates
+            ImmutableArray.Create(
+                new Dependency("Transitive.Package", "2.0.0", DependencyType.PackageReference)
+            ),
+            // resolvedDependencies
+            ImmutableArray.Create(
+                new Dependency("Parent.Package", "1.0.0", DependencyType.PackageReference)
+            ),
+            // expectedUpdateOperations
+            ImmutableArray<UpdateOperationBase>.Empty,
+        ];
     }
 }
