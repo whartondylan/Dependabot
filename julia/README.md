@@ -33,3 +33,66 @@ For more information about Julia package management, see:
 - `Manifest.toml` / `JuliaManifest.toml` - Lock files
 - `Manifest-vX.Y.toml` / `JuliaManifest-vX.Y.toml` - Version-specific lock files
 
+## Implementation Approach
+
+The Julia ecosystem implementation follows a hybrid approach where the Ruby infrastructure handles Dependabot's core workflow, while the complex Julia-specific logic is implemented in Julia itself via the `DependabotHelper.jl` package.
+
+### Architecture Overview
+
+```text
+┌─────────────────┐    JSON-RPC    ┌─────────────────────┐
+│                 │ ─────────────► │                     │
+│ Ruby Classes    │                │ DependabotHelper.jl │
+│ (Dependabot)    │ ◄───────────── │ (Julia Package)     │
+│                 │                │                     │
+└─────────────────┘                └─────────────────────┘
+```
+
+**Why this approach?**
+
+- **Leverage Julia's Pkg ecosystem**: Julia's package manager and type system are complex, and reimplementing them in Ruby would be error-prone and difficult to maintain
+- **Native dependency resolution**: Use Julia's built-in `Pkg.jl` for accurate dependency resolution and version constraints
+- **Future-proof**: Stay aligned with Julia ecosystem changes by using the official package manager APIs
+
+### Ruby-to-Julia Function Mapping
+
+| Ruby Class/Method | Julia Function | Purpose |
+|-------------------|----------------|---------|
+| **FileParser** | | |
+| `FileParser#project_file_dependencies` | `parse_project(project_path, manifest_path)` | Parse Project.toml and extract dependencies |
+| **RegistryClient** | | |
+| `RegistryClient#fetch_latest_version` | `get_latest_version_pkg(package_name)` | Get latest version from Julia registry |
+| `RegistryClient#fetch_package_metadata` | `get_package_metadata(package_name)` | Get comprehensive package information |
+| `RegistryClient#parse_project` | `parse_project_enhanced(project_path, manifest_path)` | Enhanced project parsing with metadata |
+| `RegistryClient#parse_manifest` | `parse_manifest_enhanced(manifest_path)` | Parse Manifest.toml files |
+| `RegistryClient#get_version_from_manifest` | `get_version_from_manifest(manifest_path, name, uuid)` | Extract specific package version from manifest |
+| **FileUpdater** | | |
+| `FileUpdater#updated_dependency_files` | `update_manifest(project_path, updates)` | Update Project.toml and Manifest.toml with new versions |
+| **UpdateChecker** | | |
+| `LatestVersionFinder#latest_version` | `get_latest_version_pkg(package_name)` | Find latest available version |
+| **MetadataFinder** | | |
+| `MetadataFinder#source_url` | `find_package_source_url(package_name)` | Extract repository URL from package metadata |
+
+### Communication Protocol
+
+Ruby classes communicate with Julia functions via:
+
+1. **SharedHelpers.run_helper_subprocess**: Launches Julia with the DependabotHelper.jl project
+2. **JSON serialization**: Function arguments and return values are serialized as JSON
+3. **Error handling**: Julia exceptions are caught and returned as error objects to Ruby
+4. **Environment setup**: Julia depot path and registry credentials are configured via environment variables
+
+### Julia Helper Structure
+
+```text
+julia/helpers/DependabotHelper.jl/
+├── src/
+│   ├── DependabotHelper.jl     # Main module
+│   ├── functions.jl            # Core dependency management functions
+│   └── precompile.jl          # Precompilation setup
+├── test/                       # Test package for precompilation
+└── run_dependabot_helper.jl    # Entry point script
+```
+
+The `run_dependabot_helper.jl` script acts as the JSON-RPC server, receiving function calls from Ruby and dispatching them to the appropriate Julia functions.
+
