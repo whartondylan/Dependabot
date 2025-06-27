@@ -9,12 +9,14 @@ gem "dependabot-common", path: "common"
 gem "dependabot-composer", path: "composer"
 gem "dependabot-devcontainers", path: "devcontainers"
 gem "dependabot-docker", path: "docker"
+gem "dependabot-docker_compose", path: "docker_compose"
 gem "dependabot-dotnet_sdk", path: "dotnet_sdk"
 gem "dependabot-elm", path: "elm"
 gem "dependabot-github_actions", path: "github_actions"
 gem "dependabot-git_submodules", path: "git_submodules"
 gem "dependabot-go_modules", path: "go_modules"
 gem "dependabot-gradle", path: "gradle"
+gem "dependabot-helm", path: "helm"
 gem "dependabot-hex", path: "hex"
 gem "dependabot-maven", path: "maven"
 gem "dependabot-npm_and_yarn", path: "npm_and_yarn"
@@ -24,10 +26,11 @@ gem "dependabot-python", path: "python"
 gem "dependabot-silent", path: "silent"
 gem "dependabot-swift", path: "swift"
 gem "dependabot-terraform", path: "terraform"
+gem "dependabot-uv", path: "uv"
 
 # Sorbet
-gem "sorbet", "0.5.11630", group: :development
-gem "tapioca", "0.16.6", require: false, group: :development
+gem "sorbet", "0.5.11952", group: :development
+gem "tapioca", "0.16.11", require: false, group: :development
 
 gem "zeitwerk", "~> 2.7"
 

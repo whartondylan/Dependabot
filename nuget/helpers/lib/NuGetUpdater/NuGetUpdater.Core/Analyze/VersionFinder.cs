@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 
+using Newtonsoft.Json;
+
 using NuGet.Common;
 using NuGet.Configuration;
 using NuGet.Frameworks;
@@ -62,23 +64,24 @@ internal static class VersionFinder
 
         foreach (var source in sources)
         {
-            var sourceRepository = Repository.Factory.GetCoreV3(source);
-            var feed = await sourceRepository.GetResourceAsync<MetadataResource>();
-            if (feed is null)
-            {
-                logger.Warn($"Failed to get {nameof(MetadataResource)} for [{source.Source}]");
-                continue;
-            }
-
-            var packageFinder = await sourceRepository.GetResourceAsync<FindPackageByIdResource>();
-            if (packageFinder is null)
-            {
-                logger.Warn($"Failed to get {nameof(FindPackageByIdResource)} for [{source.Source}]");
-                continue;
-            }
-
+            MetadataResource? feed = null;
             try
             {
+                var sourceRepository = Repository.Factory.GetCoreV3(source);
+                feed = await sourceRepository.GetResourceAsync<MetadataResource>();
+                if (feed is null)
+                {
+                    logger.Warn($"Failed to get {nameof(MetadataResource)} for [{source.Source}]");
+                    continue;
+                }
+
+                var packageFinder = await sourceRepository.GetResourceAsync<FindPackageByIdResource>();
+                if (packageFinder is null)
+                {
+                    logger.Warn($"Failed to get {nameof(FindPackageByIdResource)} for [{source.Source}]");
+                    continue;
+                }
+
                 // a non-compliant v2 API returning 404 can cause this to throw
                 var existsInFeed = await feed.Exists(
                     packageId,
@@ -96,6 +99,11 @@ internal static class VersionFinder
             {
                 // if anything goes wrong here, the package source obviously doesn't contain the requested package
                 continue;
+            }
+            catch (JsonReaderException ex)
+            {
+                // unable to parse server response
+                throw new BadResponseException(ex.Message, source.Source);
             }
 
             var feedVersions = (await feed.GetVersions(

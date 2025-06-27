@@ -65,3 +65,9 @@ swift:
 terraform:
   - *common
   - 'terraform/**'
+uv:
+  - *common
+  - 'uv/**'
+helm:
+  - *common
+  - 'helm/**'

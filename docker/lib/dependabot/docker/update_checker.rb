@@ -11,7 +11,9 @@ require "dependabot/docker/tag"
 require "dependabot/docker/file_parser"
 require "dependabot/docker/version"
 require "dependabot/docker/requirement"
-require "dependabot/docker/utils/credentials_finder"
+require "dependabot/shared/utils/credentials_finder"
+require "dependabot/package/release_cooldown_options"
+require "dependabot/package/package_release"
 
 module Dependabot
   module Docker
@@ -135,6 +137,7 @@ module Dependabot
         candidate_tags = remove_prereleases(candidate_tags, version_tag)
         candidate_tags = filter_ignored(candidate_tags)
         candidate_tags = sort_tags(candidate_tags, version_tag)
+        candidate_tags = apply_cooldown(candidate_tags)
 
         latest_tag = candidate_tags.last
         return version_tag unless latest_tag
@@ -167,7 +170,145 @@ module Dependabot
 
       sig { params(original_tag: Dependabot::Docker::Tag).returns(T::Array[Dependabot::Docker::Tag]) }
       def comparable_tags_from_registry(original_tag)
+        common_components = identify_common_components(tags_from_registry)
+        original_components = extract_tag_components(original_tag.name, common_components)
+        Dependabot.logger.info("Original tag components: #{original_components.join(',')}")
+
         tags_from_registry.select { |tag| tag.comparable_to?(original_tag) }
+        tags_from_registry.select do |tag|
+          tag.comparable_to?(original_tag) &&
+            (original_components.empty? ||
+              compatible_components?(extract_tag_components(tag.name, common_components), original_components))
+        end
+      end
+
+      sig do
+        params(candidate_tags: T::Array[Dependabot::Docker::Tag])
+          .returns(T::Array[Dependabot::Docker::Tag])
+      end
+      def apply_cooldown(candidate_tags)
+        return candidate_tags if should_skip_cooldown?
+
+        candidate_tags.reverse_each do |tag|
+          details = publication_detail(tag)
+
+          next if !details || !details.released_at
+
+          return [tag] unless cooldown_period?(details.released_at)
+
+          Dependabot.logger.info("Skipping tag #{tag.name} due to cooldown period")
+        end
+
+        []
+      end
+
+      sig { params(candidate_tag: Dependabot::Docker::Tag).returns(T.nilable(Dependabot::Package::PackageRelease)) }
+      def publication_detail(candidate_tag)
+        return publication_details[candidate_tag.name] if publication_details.key?(candidate_tag.name)
+
+        details = get_tag_publication_details(candidate_tag)
+        publication_details[candidate_tag.name] = T.cast(details, Dependabot::Package::PackageRelease)
+
+        details
+      end
+
+      sig { params(tag: Dependabot::Docker::Tag).returns(T.nilable(Dependabot::Package::PackageRelease)) }
+      def get_tag_publication_details(tag)
+        digest_info = with_retries(max_attempts: 3, errors: transient_docker_errors) do
+          client = docker_registry_client
+          client.digest(docker_repo_name, tag.name)
+        end
+
+        first_digest = digest_info.first&.fetch("digest")
+        return nil unless first_digest
+
+        blob_info = with_retries(max_attempts: 3, errors: transient_docker_errors) do
+          client = docker_registry_client
+          client.blob(docker_repo_name, first_digest)
+        end
+
+        last_modified = blob_info.headers[:last_modified]
+        published_date = last_modified ? Time.parse(last_modified) : nil
+
+        Dependabot::Package::PackageRelease.new(
+          version: Dependabot::Version.new(tag.name),
+          released_at: published_date,
+          latest: false,
+          yanked: false,
+          url: nil,
+          package_type: "docker"
+        )
+      end
+
+      sig do
+        params(
+          max_attempts: Integer,
+          errors: T::Array[T.class_of(StandardError)],
+          _blk: T.proc.returns(T.untyped)
+        ).returns(T.untyped)
+      end
+      def with_retries(max_attempts: 3, errors: [], &_blk)
+        attempt = 0
+        begin
+          attempt += 1
+          yield
+        rescue *errors
+          raise if attempt >= max_attempts
+
+          retry
+        end
+      end
+
+      sig { returns(T::Hash[String, T.nilable(Dependabot::Package::PackageRelease)]) }
+      def publication_details
+        @publication_details ||= T.let({}, T.nilable(
+                                             T::Hash[String, T.nilable(Dependabot::Package::PackageRelease)]
+                                           ))
+      end
+
+      sig { params(tags: T::Array[Dependabot::Docker::Tag]).returns(T::Array[String]) }
+      def identify_common_components(tags)
+        tag_parts = tags.map do |tag|
+          # replace version parts with VERSION
+          processed_tag = tag.name.gsub(/\d+\.\d+\.\d+_\d+/, "VERSION")
+
+          parts = processed_tag.split(%r{[-\./]})
+          parts.reject(&:empty?)
+        end
+
+        part_counts = tag_parts.flatten.tally
+
+        part_counts.select do |part|
+          part.length > 1 &&
+            part != "VERSION" &&
+            !version_related_pattern?(part)
+        end.keys
+      end
+
+      sig { params(part: String).returns(T::Boolean) }
+      def version_related_pattern?(part)
+        patterns = {
+          number: /^\d+$/,
+          semver: /^\d+\.\d+$/,
+          v_prefix: /^v\d+/,
+          version_marker: /^(rc|jre)$/,
+          prerelease: /^(?=.*\d)(?=.*[a-z])[a-z\d]+$/i,
+          sha: /^g[0-9a-f]{5,}$/,
+          timestamp: /^\d{8,14}$/,
+          underscore_parts: /\d+_\d+/
+        }
+
+        patterns.values.any? { |pattern| part.match?(pattern) }
+      end
+
+      sig { params(tag_name: String, common_components: T::Array[String]).returns(T::Array[String]) }
+      def extract_tag_components(tag_name, common_components)
+        common_components.select { |component| tag_name.match?(/\b#{Regexp.escape(component)}\b/) }
+      end
+
+      sig { params(tag_components: T::Array[String], original_components: T::Array[String]).returns(T::Boolean) }
+      def compatible_components?(tag_components, original_components)
+        tag_components.sort == original_components.sort
       end
 
       sig do
@@ -361,11 +502,11 @@ module Dependabot
         credentials_finder.credentials_for_registry(registry_hostname)
       end
 
-      sig { returns(Dependabot::Docker::Utils::CredentialsFinder) }
+      sig { returns(Dependabot::Shared::Utils::CredentialsFinder) }
       def credentials_finder
         @credentials_finder ||= T.let(
-          Utils::CredentialsFinder.new(credentials),
-          T.nilable(Dependabot::Docker::Utils::CredentialsFinder)
+          Dependabot::Shared::Utils::CredentialsFinder.new(credentials),
+          T.nilable(Dependabot::Shared::Utils::CredentialsFinder)
         )
       end
 
@@ -379,7 +520,7 @@ module Dependabot
 
       # Defaults from https://github.com/deitch/docker_registry2/blob/bfde04144f0b7fd63c156a1aca83efe19ee78ffd/lib/registry/registry.rb#L26-L27
       DEFAULT_DOCKER_OPEN_TIMEOUT_IN_SECONDS = 2
-      DEFAULT_DOCKER_READ_TIMEOUT_IN_SECONDS = 5
+      DEFAULT_DOCKER_READ_TIMEOUT_IN_SECONDS = 60
 
       sig { returns(DockerRegistry2::Registry) }
       def docker_registry_client
@@ -467,6 +608,31 @@ module Dependabot
           Tag.new(T.must(dependency.version)),
           T.nilable(Dependabot::Docker::Tag)
         )
+      end
+
+      sig { returns(T::Boolean) }
+      def should_skip_cooldown?
+        @update_cooldown.nil? || !cooldown_enabled? || !@update_cooldown.included?(dependency.name)
+      end
+
+      sig { returns(T::Boolean) }
+      def cooldown_enabled?
+        Dependabot::Experiments.enabled?(:enable_cooldown_for_docker)
+      end
+
+      sig do
+        returns(Integer)
+      end
+      def cooldown_days_for
+        cooldown = @update_cooldown
+
+        T.must(cooldown).default_days
+      end
+
+      sig { params(release_date: T.untyped).returns(T::Boolean) }
+      def cooldown_period?(release_date)
+        days = cooldown_days_for
+        (Time.now.to_i - release_date.to_i) < (days * 24 * 60 * 60)
       end
     end
     # rubocop:enable Metrics/ClassLength

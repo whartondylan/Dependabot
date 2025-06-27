@@ -607,13 +607,6 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
       stub_request(:get, File.join(url, "yarn.lock?ref=sha"))
         .with(headers: { "Authorization" => "token token" })
         .to_return(status: 404)
-      stub_request(:get, File.join(url, "package-lock.json?ref=sha"))
-        .with(headers: { "Authorization" => "token token" })
-        .to_return(
-          status: 200,
-          body: fixture("github", "package_lock_content.json"),
-          headers: json_header
-        )
     end
 
     it "fetches the package.json and package-lock.json" do
@@ -623,7 +616,7 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
 
     it "parses the npm lockfile" do
       expect(file_fetcher_instance.ecosystem_versions).to eq(
-        { package_managers: { "npm" => 6 } }
+        { package_managers: { "npm" => 8 } }
       )
     end
   end
@@ -660,7 +653,7 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
 
     it "parses the package manager version" do
       expect(file_fetcher_instance.ecosystem_versions).to eq(
-        { package_managers: { "npm" => 6, "yarn" => 1 } }
+        { package_managers: { "npm" => 8, "yarn" => 1 } }
       )
     end
   end
@@ -1379,6 +1372,12 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
             "bun.lock?ref=sha"
           ).with(headers: { "Authorization" => "token token" })
             .to_return(status: 404)
+          stub_request(
+            :get,
+            "https://api.github.com/repos/gocardless/bump/contents/" \
+            "pnpm-workspace.yaml?ref=sha"
+          ).with(headers: { "Authorization" => "token token" })
+            .to_return(status: 404)
         end
 
         it "fetches package.json from the workspace dependencies" do
@@ -1954,6 +1953,12 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
             "bun.lock?ref=sha"
           ).with(headers: { "Authorization" => "token token" })
             .to_return(status: 404)
+          stub_request(
+            :get,
+            "https://api.github.com/repos/gocardless/bump/contents/" \
+            "pnpm-workspace.yaml?ref=sha"
+          ).with(headers: { "Authorization" => "token token" })
+            .to_return(status: 404)
         end
 
         it "fetches package.json from the workspace dependencies" do
@@ -2086,6 +2091,10 @@ RSpec.describe Dependabot::NpmAndYarn::FileFetcher do
 
       it "parses the YAML content" do
         expect(file_fetcher.send(:parsed_pnpm_workspace_yaml)).to eq({ "packages" => ["packages/*"] })
+      end
+
+      it "is not a support file" do
+        expect(file_fetcher.send(:pnpm_workspace_yaml).support_file).to be_falsey
       end
     end
 

@@ -1,3 +1,7 @@
+# Log to stderr instead of stdout
+:logger.remove_handler(:default)
+:logger.add_handler(:to_stderr, :logger_std_h, %{config: %{type: :standard_error}})
+
 # This is necessary because we can't specify :extra_applications to have :hex in other mixfiles.
 Mix.ensure_application!(:hex)
 
@@ -16,10 +20,16 @@ args = [
   "--no-elixir-version-check",
 ]
 
-System.cmd("mix", args, [env: %{"MIX_EXS" => nil}])
+result =
+  case System.cmd("mix", args, env: %{"MIX_EXS" => nil}, stderr_to_stdout: true) do
+    {_results, 0} ->
+      File.read("mix.lock")
 
-"mix.lock"
-|> File.read()
+    {results, _code} ->
+      {:error, results}
+  end
+
+result
 |> :erlang.term_to_binary()
 |> Base.encode64()
 |> IO.write()
